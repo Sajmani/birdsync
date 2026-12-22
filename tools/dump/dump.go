@@ -21,11 +21,9 @@ func prettyPrintln(v any) {
 const UserAgent = "birdsync-dump/0.1"
 
 func main() {
-	apiToken, err := inat.GetAPIToken()
-	if err != nil {
-		log.Fatal(err)
-	}
-	inatUserID, err := inat.GetUserID(apiToken)
+	apiToken, inatUserID, err := inat.ResolveCredentials(inat.OAuthConfig{
+		UserAgent: UserAgent,
+	})
 	if err != nil {
 		log.Fatal(err)
 	}

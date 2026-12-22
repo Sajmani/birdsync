@@ -621,17 +621,19 @@ Watched failing: 2026-11-20, by returning `"", false` from `UserIDFromToken`; `T
 
 Criterion: [birdsync.credentialsNotLeaked](../requirements/composed/internal/birdsync/auth.md#credentialsnotleaked)
 
-Guardrails: `TestCredentialsNeverLogged` (`inat/vars_test.go`)
+Guardrails: `TestCredentialsNeverLogged` (`inat/vars_test.go`), `TestOAuthCredentialsNeverExposed` (`inat/oauth_test.go`), `TestCLILoginLogoutFlagsAndSyncAuth` (`birdsync_test.go`)
 
 Gates: yes, in CI
 
 Watched failing: 2026-11-20, by echoing the raw input in `ParseAPIToken`'s JSON error; `TestCredentialsNeverLogged` failed on both returned error and captured log output
 
+Watched failing: 2026-12-07, by including raw file bytes in `LoadCredentials`'s JSON error; `TestOAuthCredentialsNeverExposed` failed on leaked `SECRET_OAUTH_ACCESS_SENTINEL`
+
 ## noBuiltInCredentials
 
 Criterion: [birdsync.noBuiltInCredentials](../requirements/composed/internal/birdsync/auth.md#nobuiltincredentials)
 
-Guardrails: `TestNoBuiltInCredentials` (`inat/vars_test.go`)
+Guardrails: `TestNoBuiltInCredentials` (`inat/vars_test.go`), `TestOAuthPKCELogin_CSRFStateAndManualFallback` (`inat/oauth_test.go`)
 
 Gates: yes, in CI
 
@@ -641,11 +643,51 @@ Watched failing: 2026-11-20, by returning a fallback token string on EOF in `get
 
 Criterion: [birdsync.writesCarrySuppliedToken](../requirements/composed/internal/birdsync/auth.md#writescarrysuppliedtoken)
 
-Guardrails: `TestJWTFromEnvironmentInHeader` (`inat/vars_test.go`), `TestJWTFromPromptUnwrapped` (`inat/vars_test.go`), `TestClient_CreateObservation` (`inat/client_test.go`)
+Guardrails: `TestJWTFromEnvironmentInHeader` (`inat/vars_test.go`), `TestJWTFromPromptUnwrapped` (`inat/vars_test.go`), `TestClient_CreateObservation` (`inat/client_test.go`), `TestCLILoginLogoutFlagsAndSyncAuth` (`birdsync_test.go`)
 
 Gates: yes, in CI
 
 Watched failing: 2026-11-20, by returning raw JSON instead of the unwrapped `api_token` from `ParseAPIToken`; write requests in `TestJWTFromEnvironmentInHeader` and `TestJWTFromPromptUnwrapped` failed on the `Authorization` header
+
+## oauthPKCELoginStoresCredentials
+
+Criterion: [birdsync.oauthPKCELoginStoresCredentials](../requirements/composed/internal/birdsync/auth.md#oauthpkceloginstorescredentials)
+
+Guardrails: `TestOAuthPKCELogin_LoopbackCallback` (`inat/oauth_test.go`), `TestOAuthPKCELogin_CSRFStateAndManualFallback` (`inat/oauth_test.go`)
+
+Gates: yes, in CI
+
+Watched failing: 2026-12-07, by returning the plain `verifier` instead of `S256` SHA-256 digest from `generatePKCE`; `TestOAuthPKCELogin_LoopbackCallback` failed on `code_challenge`
+
+## oauthJWTReusedAndRefreshed
+
+Criterion: [birdsync.oauthJWTReusedAndRefreshed](../requirements/composed/internal/birdsync/auth.md#oauthjwtreusedandrefreshed)
+
+Guardrails: `TestResolveCredentials_JWTCacheAndRefresh` (`inat/oauth_test.go`), `TestJWTExpiry` (`inat/vars_test.go`)
+
+Gates: yes, in CI
+
+Watched failing: 2026-12-07, by bypassing the cached-JWT expiry check in `resolveOAuthAPIToken`; `TestResolveCredentials_JWTCacheAndRefresh` failed on unexpected `/users/api_token` request
+
+## cliLoginLogoutFlags
+
+Criterion: [birdsync.cliLoginLogoutFlags](../requirements/composed/internal/birdsync/auth.md#cliloginlogoutflags)
+
+Guardrails: `TestCLILoginLogoutFlagsAndSyncAuth` (`birdsync_test.go`), `TestDefaultCredentialsPath` (`inat/oauth_test.go`)
+
+Gates: yes, in CI
+
+Watched failing: 2026-12-07, by bypassing early export validation in `runMain`; `TestCLILoginLogoutFlagsAndSyncAuth` failed (`runCLI(missing.csv)` succeeded and contacted auth)
+
+## unauthorizedErrorInstructsRefresh
+
+Criterion: [birdsync.unauthorizedErrorInstructsRefresh](../requirements/composed/internal/birdsync/auth.md#unauthorizederrorinstructsrefresh)
+
+Guardrails: `TestUnauthorizedSaysRefreshToken` (`inat/client_test.go`)
+
+Gates: yes, in CI
+
+Watched failing: 2026-12-07, by bypassing `http.StatusUnauthorized` handling in `Client.roundTrip`; `TestUnauthorizedSaysRefreshToken` failed on missing `--login`/refresh guidance
 
 ## tokenOnlyWhereNeeded
 

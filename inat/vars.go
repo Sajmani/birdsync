@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ParseAPIToken extracts the bare iNaturalist API token from raw.
@@ -46,27 +47,33 @@ func ParseAPIToken(raw string) (string, error) {
 	return s, nil
 }
 
+func decodeJWTClaims(token string) (map[string]any, bool) {
+	parts := strings.Split(strings.TrimSpace(token), ".")
+	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+		return nil, false
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
+	if err != nil {
+		return nil, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(payload))
+	dec.UseNumber()
+	var claims map[string]any
+	if err := dec.Decode(&claims); err != nil {
+		return nil, false
+	}
+	return claims, true
+}
+
 // UserIDFromToken extracts the user_id claim from an iNaturalist JWT without
 // contacting iNaturalist. It returns ("", false) if token is not a JWT or does
 // not contain a valid user_id claim.
 func UserIDFromToken(token string) (string, bool) {
-	parts := strings.Split(strings.TrimSpace(token), ".")
-	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+	claims, ok := decodeJWTClaims(token)
+	if !ok {
 		return "", false
 	}
-	payload, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
-	if err != nil {
-		return "", false
-	}
-	dec := json.NewDecoder(bytes.NewReader(payload))
-	dec.UseNumber()
-	var claims struct {
-		UserID any `json:"user_id"`
-	}
-	if err := dec.Decode(&claims); err != nil {
-		return "", false
-	}
-	switch v := claims.UserID.(type) {
+	switch v := claims["user_id"].(type) {
 	case json.Number:
 		id, err := v.Int64()
 		if err != nil || id <= 0 {
@@ -82,6 +89,24 @@ func UserIDFromToken(token string) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// JWTExpiry extracts the exp claim (Unix timestamp in seconds) from a JWT.
+// It returns (zero, false) if token is not a JWT or has no positive numeric exp.
+func JWTExpiry(token string) (time.Time, bool) {
+	claims, ok := decodeJWTClaims(token)
+	if !ok {
+		return time.Time{}, false
+	}
+	num, ok := claims["exp"].(json.Number)
+	if !ok {
+		return time.Time{}, false
+	}
+	sec, err := num.Int64()
+	if err != nil || sec <= 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(sec, 0).UTC(), true
 }
 
 // GetUserID returns the user's iNaturalist user ID.

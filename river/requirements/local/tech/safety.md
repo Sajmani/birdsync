@@ -114,10 +114,13 @@ automated process should do on the user's behalf.
 
 ## credentialsNeverExposed
 
-**Credentials are never logged, echoed, or written**
+**Credentials are never logged, echoed, or written outside the 0600 credentials file**
 
 Formerly: T-012
 
 Goals: [goals.accountsStaySafe](../../../goals/goals.md#accountsstaysafe)
 
-Credentials are never logged, echoed, or written to a file.
+Credentials (`INAT_API_TOKEN`, OAuth access/refresh tokens, PKCE verifiers, authorization codes,
+and minted JWTs) are never logged or echoed in output or errors, and never written to the sync
+state cache; persisted OAuth credentials are stored solely in a dedicated `0600` credentials file
+([decisions.oauthPKCEAndCredentialStorage](../../decisions/decisions.md#oauthpkceandcredentialstorage)).

@@ -17,10 +17,16 @@ archive containing it) that the user downloads from eBird.
 
 One run does the following:
 
-1. **Authenticate.** Read the iNaturalist API token from `INAT_API_TOKEN` (accepting either a
-   bare JWT or `{"api_token":"..."}` JSON), prompting interactively if unset (`inat/vars.go`).
-   The iNaturalist user ID comes from `INAT_USER_ID` if set, otherwise from the `user_id` claim
-   decoded locally from the JWT (prompting only if the token carries no `user_id` claim).
+1. **Authenticate.** Resolve credentials (`inat.ResolveCredentials` in `inat/oauth.go`): if
+   `INAT_API_TOKEN` is set, unwrap either a bare JWT or `{"api_token":"..."}` JSON without touching
+   saved credentials; otherwise reuse the cached JWT in `$XDG_CONFIG_HOME/birdsync/credentials.json`
+   (`os.UserConfigDir()/birdsync/credentials.json`, `0600`) while more than 5 minutes remain before
+   `exp`, mint a fresh 24-hour JWT via `GET /users/api_token` with the saved OAuth token, or
+   start an OAuth 2.0 Authorization Code + PKCE `S256` browser flow (`/oauth/authorize` ->
+   loopback `http://127.0.0.1:8765/callback` or manual callback URL/code paste -> `POST /oauth/token`).
+   `--login` runs PKCE directly (with 0 or 1 export argument), and `--logout` removes the saved
+   credentials file. The iNaturalist user ID comes from `INAT_USER_ID` if set, otherwise from the
+   `user_id` claim decoded locally from the JWT (prompting only if absent).
 2. **Download existing observations.** Fetch the user's iNaturalist observations into memory,
    200 per page, restricted only to the `--after`/`--before` date window when set
    (`inat.Client.DownloadObservations` / `DownloadObservationsUpdatedSince`). On unwindowed runs
@@ -142,7 +148,8 @@ A hand-written client for the [iNaturalist API v2](https://api.inaturalist.org/v
 - `inat.go` — `DownloadObservations`, which handles pagination and the `fields` parameter that
   selects which parts of each observation the API returns.
 - `types.go` — the API's JSON shapes, and the observation-field ID constants.
-- `vars.go` — `ParseAPIToken`, `UserIDFromToken`, `GetAPIToken`, and `GetUserID`, including the interactive prompts.
+- `vars.go` — `ParseAPIToken`, `UserIDFromToken`, `JWTExpiry`, `GetAPIToken`, and `GetUserID`, including JWT claim parsing and interactive fallbacks.
+- `oauth.go` — OAuth 2.0 Authorization Code + PKCE `S256` flow (`Login`, `Logout`, `ResolveCredentials`), dedicated `0600` `credentials.json` persistence, and `GET /users/api_token` JWT minting/caching.
 
 Note the asymmetry between `Observation` (what birdsync sends) and `Result` (what the API
 returns); they are not the same shape.
@@ -204,7 +211,8 @@ which is the trade this repository prefers wherever it is available.
 | `ebird/ebird_test.go` | CSV parsing (temp file), `Record.Observed` date formats, `ObservationID.Valid`, and `downloadMLAsset` against an `httptest` server |
 | `inat/inat_test.go` | `DownloadObservations`: pagination, query parameters, and the error path |
 | `inat/client_test.go` | `CreateObservation`, `UpdateObservation` (including `ignore_photos`), `DeleteObservation` |
-| `inat/vars_test.go` | Token framing (env and prompt), JWT `user_id` extraction, EOF handling, and credential non-leakage |
+| `inat/vars_test.go` | Token framing (env and prompt), JWT `user_id` and `exp` extraction, EOF handling, and credential non-leakage |
+| `inat/oauth_test.go` | PKCE `S256` flow, loopback callback, CSRF `state`, manual URL paste fallback, `0600` credential persistence, JWT caching/refresh, and OAuth secret non-leakage |
 
 The fakes in `birdsync_test.go` record every mutating call they receive. That is what makes
 `--dryrun` checkable directly — asserting that nothing was written, rather than inferring it

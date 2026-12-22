@@ -28,9 +28,11 @@ import (
 // expression that could produce a hostname, would cost more than it catches.
 func TestNoLiveServiceHostsInTests(t *testing.T) {
 	// The real hosts, spelled in pieces so that this file does not trip its
-	// own check. Keep in sync with inat.BaseURL and ebird.macaulayBaseURL.
+	// own check. Keep in sync with inat.BaseURL, inat.SiteURL, and
+	// ebird.macaulayBaseURL.
 	forbidden := []string{
 		"api." + "inaturalist.org",
+		"www." + "inaturalist.org",
 		"cdn.download.ams." + "birds.cornell.edu",
 	}
 

@@ -9,15 +9,16 @@ this directory, all one package, `product`.
 
 ## onePositionalArgument
 
-**Exactly one positional argument**
+**One eBird export argument unless --login or --logout**
 
 Formerly: P-008
 
 Goals: [goals.birdersKeepOneRecord](../../../goals/goals.md#birderskeeponerecord)
 
-birdsync takes exactly one positional argument: the path to the eBird export
-(`MyEBirdData.csv` or the downloaded `.zip` archive). Any other number of arguments prints
-usage and exits non-zero.
+birdsync takes one positional argument — the path to the eBird export (`MyEBirdData.csv` or the
+downloaded `.zip` archive) — unless `--logout` (zero positional arguments) or `--login` (zero
+positional arguments to authenticate and exit, or one export path to re-authenticate before
+syncing) is specified. Any other number of arguments prints usage and exits non-zero.
 
 ## flagsBeforeArgument
 

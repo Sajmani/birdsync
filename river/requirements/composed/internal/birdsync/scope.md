@@ -20,7 +20,7 @@ Purpose, non-goals, command-line invocation, and `tools/` boundaries for [`birds
 
 ### Command-line invocation
 
-- [product.onePositionalArgument](../../../local/product/cli.md#onepositionalargument) — Exactly one positional argument
+- [product.onePositionalArgument](../../../local/product/cli.md#onepositionalargument) — One eBird export argument unless --login or --logout
 - [product.flagsBeforeArgument](../../../local/product/cli.md#flagsbeforeargument) — Flags precede the positional argument
 - [product.boolFlagEqualsForm](../../../local/product/cli.md#boolflagequalsform) — Boolean flags are disabled with --flag=false
 - [product.unopenableCsvExitsEarly](../../../local/product/cli.md#unopenablecsvexitsearly) — An unopenable CSV exits before contacting iNaturalist
