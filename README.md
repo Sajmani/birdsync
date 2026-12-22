@@ -32,15 +32,28 @@ $HOME/go/bin/birdsync --dryrun ebird_*.zip
 ```
 Look for log lines starting with "DRYRUN" to see what observations birdsync will create and which media files it will copy. The dry run prints out the full observation data structure and so can be quite verbose.
 
-Birdsync will prompt you to enter your iNaturalist [API token](https://www.inaturalist.org/users/api_token), which allows the tool to read and write your personal iNaturalist observations.
-You can paste either the full string from the web page (`{"api_token":"TOKEN"}`) or just the bare token. Birdsync reads your iNaturalist user ID directly from the token, so you don't need to enter your username separately.
+On your first run (or whenever you run `birdsync --login`), `birdsync` opens iNaturalist in your
+browser using OAuth 2.0 with PKCE so you can authorize `birdsync` to read and write your personal
+iNaturalist observations. If opening the browser fails or you are running over SSH, `birdsync` prints
+the authorization URL and lets you paste the callback URL or authorization code into the terminal.
+Your OAuth session and cached 24-hour JWT are saved with `0600` permissions in
+`$XDG_CONFIG_HOME/birdsync/credentials.json` (`os.UserConfigDir()/birdsync/credentials.json`
+by default), and `birdsync` automatically mints a fresh 24-hour JWT whenever the cached one nears
+expiration. Use `birdsync --logout` to delete saved credentials.
 
-To skip this interactive step, you can provide your API token as an environment variable (again, either the bare token or the full `{"api_token":"TOKEN"}` JSON), remembering to refresh your [API token](https://www.inaturalist.org/users/api_token) every 24 hours:
+For scripts or headless environments, you can still provide an iNaturalist [API token](https://www.inaturalist.org/users/api_token)
+directly via `INAT_API_TOKEN` (either the bare token or the full `{"api_token":"TOKEN"}` JSON;
+takes precedence over saved OAuth credentials and leaves `credentials.json` untouched), remembering to
+refresh it every 24 hours:
 ```
 export INAT_API_TOKEN='{"api_token":"TOKEN"}'
 ```
-Setting `INAT_USER_ID` is optional; if set, birdsync uses it instead of the numeric user ID embedded in the token.
+Setting `INAT_USER_ID` is optional; if set, birdsync uses it instead of the numeric user ID embedded in the JWT.
 Birdsync provides command-line flags to customize its behavior:
+* `-login`
+        Authenticate with iNaturalist via OAuth 2.0 PKCE and save credentials locally (can be run without an export file to log in, or with an export file to re-authenticate before syncing).
+* `-logout`
+        Remove saved iNaturalist OAuth credentials (takes no export file).
 *  `-after 2006-01-02`
         Sync only observations observed after the provided date and time (formatted as "2006-01-02 15:04:05"). The time can be omitted (2006-01-02).
 * `-before 2006-01-02`
@@ -220,8 +233,8 @@ prefer not to work on synced records can filter on those fields.
 The `tools` directory contains `dump`, a small read-only program that downloads your
 observations and prints them as JSON. It is a separate `main` package, so
 `go install github.com/Sajmani/birdsync@latest` does not install it; run it from a clone
-with `go run ./tools/dump`. It reads `INAT_API_TOKEN` (and optional `INAT_USER_ID`, or prompts) the
-same way birdsync does.
+with `go run ./tools/dump`. It uses the same OAuth credentials, `INAT_API_TOKEN`, and
+optional `INAT_USER_ID` resolution as birdsync.
 
 Nothing in `tools` can modify your account. Earlier versions shipped tools that deleted
 and updated observations — `dedupe`, `purge`, `position`, `repair`, `poke` — and those

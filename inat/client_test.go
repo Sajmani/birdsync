@@ -365,3 +365,23 @@ func TestUploadMedia_SoundSizeLimit(t *testing.T) {
 		t.Errorf("uploaded paths = %v, want [/observation_sounds /observation_photos]", paths)
 	}
 }
+
+func TestUnauthorizedSaysRefreshToken(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+
+	client := newTestClient(server.URL, "expired-token", "test-user-agent")
+	err := client.CreateObservation(Observation{})
+	if err == nil {
+		t.Fatal("CreateObservation() on 401 returned nil error")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "401") {
+		t.Errorf("401 error %q does not include status", msg)
+	}
+	if !strings.Contains(msg, "--login") && !strings.Contains(msg, "refresh") {
+		t.Errorf("401 error %q should explain how to re-authenticate or refresh token", msg)
+	}
+}

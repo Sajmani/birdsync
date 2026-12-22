@@ -91,7 +91,7 @@ Formerly: AC-005
 
 Covers: [tech.noLiveServicesInTests](../../../local/tech/testing.md#noliveservicesintests)
 
-No `_test.go` file contains the iNaturalist API host or the Macaulay Library CDN host.
+No `_test.go` file contains the iNaturalist API host, `www.inaturalist.org`, or the Macaulay Library CDN host.
 
 Limit: a substring scan; a host assembled from parts escapes it.
 

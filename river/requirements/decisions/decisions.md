@@ -605,5 +605,28 @@ Full-history downloads on every run cost ~1 request/second per 200 observations 
 updates made to older observations when estimating the 24-hour request budget. Using
 `XDG_STATE_HOME` with an `os.UserCacheDir()` fallback keeps the implementation stdlib-only and
 platform-independent ([tech.oneExternalDependency](../local/tech/deps.md#oneexternaldependency),
-[tech.platformIndependent](../local/tech/deps.md#platformindependent)). The known limitation —
-iNaturalist's `updated_since` does not report deleted observations — is handled by `--full`.
+[tech.platformIndependent](../local/tech/deps.md#platformindependent)). The known limitation — iNaturalist's `updated_since` does not report deleted observations — is handled by `--full`.
+
+---
+
+## oauthPKCEAndCredentialStorage
+
+**birdsync authenticates users with OAuth 2.0 PKCE, stores OAuth credentials in a dedicated 0600 file, and supports --login/--logout with INAT_API_TOKEN fallback**
+
+Date: 2026-12-07
+
+Decided by: Sajmani
+
+Status: accepted
+
+Affects: [inatapi.noGroupAccounts](../imported/inaturalist.org/inatapi/inatapi.md#nogroupaccounts), [product.credentialsFromEnvironment](../local/product/auth.md#credentialsfromenvironment), [product.promptForMissingCredentials](../local/product/auth.md#promptformissingcredentials), [product.onePositionalArgument](../local/product/cli.md#onepositionalargument), [tech.credentialsNeverExposed](../local/tech/safety.md#credentialsneverexposed)
+
+### Decided
+
+- **Public PKCE flow and embedded client ID:** birdsync embeds its registered public (`Confidential: false`) iNaturalist application `client_id` (`3MFAfsENvR8WoYeCMLgrKU0Kze8Rt_gqiT_lQcIKRYc`) with loopback redirect URI `http://127.0.0.1:8765/callback` (allowing `INAT_OAUTH_CLIENT_ID` override for tests and omitting any client secret). Login performs Authorization Code + PKCE `S256` against `/oauth/authorize` and `/oauth/token`, then calls `GET /users/api_token` with `Authorization: Bearer <oauth_access_token>` to mint a 24-hour JWT, caching the JWT until 5 minutes before its `exp` claim.
+- **Dedicated `0600` credential store:** `tech.credentialsNeverExposed` is amended to permit persisting saved OAuth credentials (`oauth_access_token`, optional `oauth_refresh_token`, cached `api_token`, and `api_token_expires_at`) solely in a dedicated `0600` file at `$XDG_CONFIG_HOME/birdsync/credentials.json` (falling back to `os.UserConfigDir()/birdsync/credentials.json`), while continuing to forbid writing any credentials to `state.json`, logs, or errors. Standard-library storage avoids external keychain dependencies and platform-specific code ([tech.oneExternalDependency](../local/tech/deps.md#oneexternaldependency), [tech.platformIndependent](../local/tech/deps.md#platformindependent)).
+- **CLI flags and resolution order:** Add `--login` (allowing zero positional arguments to log in and exit, or one export path to re-authenticate before syncing) and `--logout` (zero positional arguments, deleting saved credentials). Unauthenticated runs with `INAT_API_TOKEN` unset automatically start the browser PKCE flow (with manual callback URL/code paste fallback when browser opening or loopback binding fails). `INAT_API_TOKEN` (+ optional `INAT_USER_ID` / JWT claim / prompt) remains supported as highest-precedence manual/CI fallback, and `tools/dump` shares the same credential resolver. Resolves the open OAuth question previously in `proposals.md`.
+
+### Why
+
+Manual 24-hour JWT copy-pasting from `https://www.inaturalist.org/users/api_token` was the highest-friction step for users while stopping short of an explicit OAuth flow (`inatapi.noGroupAccounts`). Registering an approved non-confidential iNaturalist application lets `birdsync` obtain long-lived OAuth sessions via PKCE without embedding secrets, storing them separately from `state.json` with strict `0600` permissions while keeping the single-external-dependency Go build intact.

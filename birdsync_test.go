@@ -1,8 +1,17 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"io"
 	"iter"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -137,6 +146,8 @@ func resetFlags() {
 	positionalAccuracy = ebird.PositionalAccuracy
 	fullSync = false
 	statePath = ""
+	login = false
+	logout = false
 	dailyRequestBudget = inat.DefaultMaxRequests
 	nowFunc = time.Now
 }
@@ -1960,5 +1971,202 @@ func TestDryRunLeavesStateUntouched(t *testing.T) {
 	}
 	if string(beforeBytes) != string(afterBytes) {
 		t.Errorf("--dryrun modified existing state file:\nbefore:\n%s\nafter:\n%s", beforeBytes, afterBytes)
+	}
+}
+
+func makeCLITestJWT(t *testing.T, userID int64, exp time.Time) string {
+	t.Helper()
+	hdr := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS512"}`))
+	pl, err := json.Marshal(map[string]any{"user_id": userID, "exp": exp.Unix()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig := base64.RawURLEncoding.EncodeToString([]byte("sig"))
+	return hdr + "." + base64.RawURLEncoding.EncodeToString(pl) + "." + sig
+}
+
+func TestCLILoginLogoutFlagsAndSyncAuth(t *testing.T) {
+	resetFlags()
+	defer resetFlags()
+
+	origOut := log.Writer()
+	var logBuf bytes.Buffer
+	log.SetOutput(&logBuf)
+	defer log.SetOutput(origOut)
+
+	t.Setenv("INAT_API_TOKEN", "")
+	t.Setenv("INAT_USER_ID", "")
+	t.Setenv("INAT_OAUTH_CLIENT_ID", "")
+
+	const (
+		oauthAccessSentinel  = "CLI_OAUTH_ACCESS_SENTINEL"
+		oauthRefreshSentinel = "CLI_OAUTH_REFRESH_SENTINEL"
+	)
+	mintedJWT := makeCLITestJWT(t, 5555, time.Now().Add(24*time.Hour))
+
+	var oauthTokenHits int
+	var apiTokenHits int
+	var obsAuthHeaders []string
+
+	oauthServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/oauth/token":
+			oauthTokenHits++
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			vals, _ := url.ParseQuery(string(body))
+			if vals.Get("grant_type") != "authorization_code" || len(vals.Get("code_verifier")) < 43 || vals.Get("client_id") != inat.OAuthClientID {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			sum := sha256.Sum256([]byte(vals.Get("code_verifier")))
+			if len(sum) == 0 {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]string{
+				"access_token":  oauthAccessSentinel,
+				"refresh_token": oauthRefreshSentinel,
+			})
+		case "/users/api_token":
+			apiTokenHits++
+			if r.Header.Get("Authorization") != "Bearer "+oauthAccessSentinel {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]string{"api_token": mintedJWT})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer oauthServer.Close()
+
+	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		obsAuthHeaders = append(obsAuthHeaders, r.Header.Get("Authorization"))
+		if r.URL.Path == "/observations" && r.Method == http.MethodGet {
+			json.NewEncoder(w).Encode(inat.Observations{})
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer apiServer.Close()
+
+	tmpDir := t.TempDir()
+	credsPath := filepath.Join(tmpDir, "config", "birdsync", "credentials.json")
+	stateFile := filepath.Join(tmpDir, "state", "birdsync", "state.json")
+	csvPath := filepath.Join(tmpDir, "MyEBirdData.csv")
+	if err := os.WriteFile(csvPath, []byte("Submission ID\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var browserOpens int
+	oauthCfg := inat.OAuthConfig{
+		SiteURL:         oauthServer.URL,
+		RedirectURI:     "http://127.0.0.1:0/callback",
+		CredentialsPath: credsPath,
+		UserAgent:       "birdsync-cli-test/0.1",
+		CallbackTimeout: 2 * time.Second,
+		In:              strings.NewReader(""),
+		OpenBrowser: func(rawURL string) error {
+			browserOpens++
+			u, _ := url.Parse(rawURL)
+			cbURL, _ := url.Parse(u.Query().Get("redirect_uri"))
+			q := cbURL.Query()
+			q.Set("code", "cli-code-1")
+			q.Set("state", u.Query().Get("state"))
+			cbURL.RawQuery = q.Encode()
+			go func() {
+				resp, err := http.Get(cbURL.String())
+				if err == nil {
+					resp.Body.Close()
+				}
+			}()
+			return nil
+		},
+	}
+
+	ebClient := &mockEBirdClient{}
+
+	// 1. Conflicting flags --login --logout fail.
+	resetFlags()
+	if err := runCLI([]string{"--login", "--logout"}, ebClient, oauthCfg, apiServer.URL); err == nil {
+		t.Fatal("runCLI(--login --logout) succeeded, want error")
+	}
+
+	// 2. --logout rejects extra positional argument.
+	resetFlags()
+	if err := runCLI([]string{"--logout", csvPath}, ebClient, oauthCfg, apiServer.URL); err == nil {
+		t.Fatal("runCLI(--logout csv) succeeded, want error")
+	}
+
+	// 3. Zero positional args without --login or --logout fails.
+	resetFlags()
+	if err := runCLI([]string{}, ebClient, oauthCfg, apiServer.URL); err == nil {
+		t.Fatal("runCLI(no args) succeeded, want error")
+	}
+
+	// 4. Unopenable CSV exits early before launching browser or contacting OAuth endpoints.
+	resetFlags()
+	if err := runCLI([]string{filepath.Join(tmpDir, "missing.csv")}, ebClient, oauthCfg, apiServer.URL); err == nil {
+		t.Fatal("runCLI(missing.csv) succeeded, want error")
+	}
+	if browserOpens != 0 || oauthTokenHits != 0 || apiTokenHits != 0 {
+		t.Errorf("unopenable CSV contacted auth (browser=%d token=%d apiToken=%d)", browserOpens, oauthTokenHits, apiTokenHits)
+	}
+
+	// 5. --login succeeds with 0 positional args and writes 0600 credentials.json.
+	resetFlags()
+	if err := runCLI([]string{"--login"}, ebClient, oauthCfg, apiServer.URL); err != nil {
+		t.Fatalf("runCLI(--login) error = %v", err)
+	}
+	if browserOpens != 1 || oauthTokenHits != 1 || apiTokenHits != 1 {
+		t.Fatalf("after --login: browser=%d token=%d apiToken=%d, want 1/1/1", browserOpens, oauthTokenHits, apiTokenHits)
+	}
+	if info, err := os.Stat(credsPath); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("credentials file missing or wrong perms: err=%v info=%v", err, info)
+	}
+
+	// 6. Subsequent sync run reuses saved JWT without re-running OAuth login or /users/api_token,
+	// writes state.json without leaking any credentials or tokens.
+	resetFlags()
+	if err := runCLI([]string{"--state", stateFile, csvPath}, ebClient, oauthCfg, apiServer.URL); err != nil {
+		t.Fatalf("runCLI(sync with saved creds) error = %v", err)
+	}
+	if browserOpens != 1 || oauthTokenHits != 1 || apiTokenHits != 1 {
+		t.Errorf("sync with valid cached JWT unexpectedly hit auth (browser=%d token=%d apiToken=%d)", browserOpens, oauthTokenHits, apiTokenHits)
+	}
+	if len(obsAuthHeaders) != 1 || obsAuthHeaders[0] != mintedJWT {
+		t.Errorf("API Authorization headers = %v, want [%q]", obsAuthHeaders, mintedJWT)
+	}
+	stateBytes, err := os.ReadFile(stateFile)
+	if err != nil {
+		t.Fatalf("reading state file: %v", err)
+	}
+	for _, secret := range []string{oauthAccessSentinel, oauthRefreshSentinel, mintedJWT} {
+		if strings.Contains(string(stateBytes), secret) {
+			t.Errorf("state.json leaked credential %q", secret)
+		}
+		if strings.Contains(logBuf.String(), secret) {
+			t.Errorf("CLI log leaked credential %q", secret)
+		}
+	}
+
+	// 7. --logout removes saved credentials, and next unauthenticated sync auto-runs PKCE login.
+	resetFlags()
+	if err := runCLI([]string{"--logout"}, ebClient, oauthCfg, apiServer.URL); err != nil {
+		t.Fatalf("runCLI(--logout) error = %v", err)
+	}
+	if _, err := os.Stat(credsPath); !os.IsNotExist(err) {
+		t.Fatalf("--logout did not remove %s (err=%v)", credsPath, err)
+	}
+	resetFlags()
+	if err := runCLI([]string{"--state", "", csvPath}, ebClient, oauthCfg, apiServer.URL); err != nil {
+		t.Fatalf("runCLI(auto-login sync) error = %v", err)
+	}
+	if browserOpens != 2 || oauthTokenHits != 2 || apiTokenHits != 2 {
+		t.Errorf("auto-login sync should have triggered second PKCE flow (browser=%d token=%d apiToken=%d)",
+			browserOpens, oauthTokenHits, apiTokenHits)
 	}
 }

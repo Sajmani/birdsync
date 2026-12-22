@@ -388,3 +388,54 @@ func TestCredentialsNeverLogged(t *testing.T) {
 		checkNoLeak(http.StatusText(code), err)
 	}
 }
+
+func TestJWTExpiry(t *testing.T) {
+	want := time.Unix(1900000000, 0).UTC()
+	cases := []struct {
+		name   string
+		token  string
+		wantOK bool
+	}{
+		{
+			name:   "valid exp",
+			token:  makeTestJWT(t, map[string]any{"user_id": 42, "exp": want.Unix()}),
+			wantOK: true,
+		},
+		{
+			name:   "missing exp",
+			token:  makeTestJWT(t, map[string]any{"user_id": 42}),
+			wantOK: false,
+		},
+		{
+			name:   "zero exp",
+			token:  makeTestJWT(t, map[string]any{"exp": 0}),
+			wantOK: false,
+		},
+		{
+			name:   "negative exp",
+			token:  makeTestJWT(t, map[string]any{"exp": -1}),
+			wantOK: false,
+		},
+		{
+			name:   "string exp rejected",
+			token:  makeTestJWT(t, map[string]any{"exp": "1900000000"}),
+			wantOK: false,
+		},
+		{
+			name:   "non-JWT",
+			token:  "opaque",
+			wantOK: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := JWTExpiry(tc.token)
+			if ok != tc.wantOK {
+				t.Fatalf("JWTExpiry() ok = %v, want %v", ok, tc.wantOK)
+			}
+			if ok && !got.Equal(want) {
+				t.Errorf("JWTExpiry() = %v, want %v", got, want)
+			}
+		})
+	}
+}

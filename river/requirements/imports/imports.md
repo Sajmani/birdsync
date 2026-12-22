@@ -142,6 +142,23 @@ documentation, saying that runners in public repositories are free and that some
 prohibited. **Neither page was retrieved or read**, so none of their terms are recorded here.
 The licenses of the two actions were not retrieved either. Recorded as a gap.
 
+## `inatoauth`
+
+| Field | Value |
+| --- | --- |
+| Name | iNaturalist OAuth 2.0 and API token endpoints (`/oauth/authorize`, `/oauth/token`, `/users/api_token`) |
+| Origin | <https://www.inaturalist.org/pages/api+reference#auth>, <https://www.inaturalist.org/oauth/applications/new> |
+| Version | Consulted 2026-12-07 via maintainer browser screenshots and web search |
+| Integrity | none recorded (HTML not vendored) |
+| Tier | Governing |
+| Import style | consulted |
+| Scope | Public OAuth 2.0 PKCE login and JWT minting on `www.inaturalist.org` |
+| Adopted parts | PKCE `S256` flow for non-confidential clients (`Confidential: false`), exact loopback redirect URI matching, `GET /users/api_token` with `Authorization: Bearer` to mint 24-hour JWTs |
+| Owner | iNaturalist |
+| Status | partial: `www.inaturalist.org/pages/*` refuses automated clients ([bindings.md](../../bindings/bindings.md)); full HTML of `pages/api+reference#auth` is not vendored |
+
+Discovery, 2026-12-07: automated fetches to `www.inaturalist.org/pages/*` are blocked, so discovery used the maintainer's screenshots of `https://www.inaturalist.org/oauth/applications/new` and the registered `birdsync` application page (`Confidential: false`, `http://127.0.0.1:8765/callback`, `code_challenge_method=S256`, `client_id`), together with iNaturalist recommended-practices prose already vendored in [`api-recommended-practices.html`](../imported/inaturalist.org/inatapi/api-recommended-practices.html) and web searches on 2026-12-07 confirming `/oauth/authorize`, `/oauth/token`, and `GET /users/api_token` JWT minting. Note the accepted gap that `pages/api+reference#auth` HTML was not retrieved directly.
+
 ## Considered and not adopted
 
 | Source | Status | Why not |

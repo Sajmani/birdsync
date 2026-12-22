@@ -32,6 +32,8 @@ var (
 	positionalAccuracy int
 	fullSync           bool
 	statePath          string
+	login              bool
+	logout             bool
 
 	// Seams for testing the 24-hour iNaturalist API request budget
 	// (tech.dailyRequestBudget) deterministically without real clocks or
@@ -41,26 +43,34 @@ var (
 )
 
 func init() {
-	flag.BoolVar(&debug, "debug", false,
+	registerFlags(flag.CommandLine)
+}
+
+func registerFlags(fs *flag.FlagSet) {
+	fs.BoolVar(&debug, "debug", false,
 		"Log verbosely")
-	flag.BoolVar(&dryRun, "dryrun", false,
+	fs.BoolVar(&dryRun, "dryrun", false,
 		"Don't actually sync any observations, just log what birdsync would do")
-	flag.BoolVar(&verifiable, "verifiable", true,
+	fs.BoolVar(&verifiable, "verifiable", true,
 		"Sync only observations that include Macaulay Catalog Numbers (photos or sound)")
-	flag.BoolVar(&fuzzy, "fuzzy", false,
+	fs.BoolVar(&fuzzy, "fuzzy", false,
 		"Don't create a birdsync observation if an observation without a complete birdsync sync key already exists for the same species on the same date. "+
 			"This fuzzy matching is useful when you've entered the same observation manually into both eBird and iNaturalist, "+
 			"but it may skip legitimate uploads if you saw the same species (or two subspecies of it) twice on the same day.")
-	flag.Var(&before, "before",
+	fs.Var(&before, "before",
 		"Sync only observations observed before the provided DateTime (2006-01-02 15:04:05). The time can be omitted (2006-01-02).")
-	flag.Var(&after, "after",
+	fs.Var(&after, "after",
 		"Sync only observations observed after the provided DateTime (2006-01-02 15:04:05). The time can be omitted (2006-01-02).")
-	flag.IntVar(&positionalAccuracy, "positional_accuracy_meters", ebird.PositionalAccuracy,
+	fs.IntVar(&positionalAccuracy, "positional_accuracy_meters", ebird.PositionalAccuracy,
 		"Positional accuracy in meters of the iNaturalist observations created by birdsync.")
-	flag.BoolVar(&fullSync, "full", false,
+	fs.BoolVar(&fullSync, "full", false,
 		"Ignore the local state cache watermark and download all iNaturalist observations")
-	flag.StringVar(&statePath, "state", defaultStatePath(),
+	fs.StringVar(&statePath, "state", defaultStatePath(),
 		"Path to the local sync state cache file (set to empty string to disable caching)")
+	fs.BoolVar(&login, "login", false,
+		"Authenticate with iNaturalist via OAuth 2.0 PKCE and save credentials locally")
+	fs.BoolVar(&logout, "logout", false,
+		"Remove saved iNaturalist OAuth credentials")
 }
 
 func debugf(format string, args ...any) {
@@ -96,41 +106,104 @@ type stats struct {
 
 func main() {
 	flag.Parse()
-	if len(flag.Args()) != 1 {
-		log.Println("usage: birdsync MyEBirdData.csv (or ebird_*.zip)")
-		flag.Usage()
-		os.Exit(1)
+	if err := runMain(flag.Args(), flag.Usage, ebirdClientImpl{}, inat.OAuthConfig{UserAgent: UserAgent}, inat.BaseURL); err != nil {
+		log.Fatal(err)
 	}
-	if !after.Time().IsZero() && !before.Time().IsZero() && after.Time().After(before.Time()) {
-		log.Fatalf("--after (%s) is after --before (%s), won't match any records",
-			after.Time(), before.Time())
+}
+
+func runCLI(args []string, ebClient ebirdClient, oauthCfg inat.OAuthConfig, inatBaseURL string) error {
+	fs := flag.NewFlagSet("birdsync", flag.ContinueOnError)
+	registerFlags(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return runMain(fs.Args(), fs.Usage, ebClient, oauthCfg, inatBaseURL)
+}
+
+func runMain(args []string, usageFn func(), ebClient ebirdClient, oauthCfg inat.OAuthConfig, inatBaseURL string) error {
+	if login && logout {
+		return errors.New("cannot use --login and --logout together")
+	}
+	if logout {
+		if len(args) != 0 {
+			if usageFn != nil {
+				usageFn()
+			}
+			return errors.New("usage: birdsync --logout (takes no positional arguments)")
+		}
+		removed, err := inat.Logout(oauthCfg)
+		if err != nil {
+			return fmt.Errorf("logging out: %w", err)
+		}
+		if removed {
+			log.Println("Logged out of iNaturalist (removed saved credentials)")
+		} else {
+			log.Println("Already logged out of iNaturalist (no saved credentials)")
+		}
+		return nil
+	}
+	if (!login && len(args) != 1) || (login && len(args) > 1) {
+		log.Println("usage: birdsync [flags] MyEBirdData.csv (or ebird_*.zip)")
+		if usageFn != nil {
+			usageFn()
+		}
+		return errors.New("expected one eBird export path")
 	}
 
-	eBirdCSVFilename := flag.Arg(0)
-	if f, err := os.Open(eBirdCSVFilename); err != nil {
-		log.Fatalf("Can't open %s: %v", eBirdCSVFilename, err)
+	if len(args) == 1 {
+		if !after.Time().IsZero() && !before.Time().IsZero() && after.Time().After(before.Time()) {
+			return fmt.Errorf("--after (%s) is after --before (%s), won't match any records",
+				after.Time(), before.Time())
+		}
+		// Validate the export file before contacting iNaturalist or prompting
+		// for credentials (product.unopenableCsvExitsEarly).
+		if f, err := os.Open(args[0]); err != nil {
+			return fmt.Errorf("can't open %s: %w", args[0], err)
+		} else {
+			f.Close()
+		}
+	}
+
+	var apiToken, userID string
+	if login {
+		creds, err := inat.Login(oauthCfg)
+		if err != nil {
+			return fmt.Errorf("logging in to iNaturalist: %w", err)
+		}
+		if len(args) == 0 {
+			if uid := strings.TrimSpace(os.Getenv("INAT_USER_ID")); uid != "" {
+				userID = uid
+			} else if uid, ok := inat.UserIDFromToken(creds.APIToken); ok {
+				userID = uid
+			}
+			if userID != "" {
+				log.Printf("Logged in to iNaturalist (user %s)", userID)
+			} else {
+				log.Println("Logged in to iNaturalist")
+			}
+			return nil
+		}
+		apiToken = creds.APIToken
+		userID, err = inat.ResolveUserID(oauthCfg, apiToken)
+		if err != nil {
+			return fmt.Errorf("can't get iNaturalist user ID: %w", err)
+		}
 	} else {
-		f.Close()
+		var err error
+		apiToken, userID, err = inat.ResolveCredentials(oauthCfg)
+		if err != nil {
+			return fmt.Errorf("can't authenticate with iNaturalist: %w", err)
+		}
 	}
 
-	apiToken, err := inat.GetAPIToken()
-	if err != nil {
-		log.Fatalf("Can't get iNaturalist API token: %v", err)
-	}
-	userID, err := inat.GetUserID(apiToken)
-	if err != nil {
-		log.Fatalf("Can't get iNaturalist user ID: %v", err)
-	}
 	inatAPIClient := inatClientImpl{
-		client: inat.NewClient(inat.BaseURL, apiToken, UserAgent),
+		client: inat.NewClient(inatBaseURL, apiToken, UserAgent),
 	}
-	ebirdAPIClient := ebirdClientImpl{}
-
-	stats := birdsync(eBirdCSVFilename, ebirdAPIClient, userID, inatAPIClient)
-
+	stats := birdsync(args[0], ebClient, userID, inatAPIClient)
 	for _, line := range stats.summary() {
 		log.Print(line)
 	}
+	return nil
 }
 
 // summary returns the end-of-run report, one line per entry.
