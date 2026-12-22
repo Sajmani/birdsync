@@ -10,8 +10,9 @@ user's iNaturalist account, along with the photos and sounds attached to those o
 in the [Macaulay Library](https://www.macaulaylibrary.org/).
 
 The sync is one-way (eBird → iNaturalist) and file-driven: the eBird API doesn't expose
-personal checklists, so the input is the `MyEBirdData.csv` file (or the downloaded `.zip`
-archive containing it) that the user downloads from eBird.
+personal checklists, so the user supplies `MyEBirdData.csv`, a downloaded `.zip` archive
+containing it, or a download folder (resolved by `ebird.ResolveInput` to the newest export before
+authentication).
 
 ## Data flow
 
@@ -59,10 +60,13 @@ One run does the following:
    created by an old version of birdsync that set the checklist ID but not the scientific name
    lands in the fuzzy index instead of `previouslySynced`. A `repair` tool used to backfill
    that population; it was deleted once the maintainer's account was clean.
-4. **Read the CSV.** `ebird.Records` returns an `iter.Seq[ebird.Record]` over the export
-   (opening `MyEBirdData.csv` directly or reading it in memory from a `.zip` archive via
-   `archive/zip`). Despite the iterator, this isn't streaming: the whole file is read with
-   `csv.Reader.ReadAll` and the iterator walks the resulting slice.
+4. **Read the CSV.** Before authentication, `runMain` validates and resolves the input via
+   `ebird.ResolveInput` (resolving a folder like `~/Downloads` to its most recently modified
+   `ebird_*.zip`, `MyEBirdData*.csv`, or immediate subfolder containing `MyEBirdData.csv`).
+   `ebird.Records` then returns an `iter.Seq[ebird.Record]` over the export (opening
+   `MyEBirdData.csv` directly or reading it in memory from a `.zip` archive via `archive/zip`).
+   Despite the iterator, this isn't streaming: the whole file is read with `csv.Reader.ReadAll`
+   and the iterator walks the resulting slice.
 5. **Filter and act** on each record, in this order: `--after`, `--before`, already-synced,
    `--fuzzy`, `--verifiable`. Records that survive all five become new iNaturalist observations.
    A record whose date or coordinates won't parse is skipped and counted rather than ending
@@ -122,6 +126,10 @@ dependency (`github.com/google/uuid`).
 ### `ebird`
 
 Everything that knows about eBird's data formats.
+
+- `ResolveInput` and `Records` locate the export file when passed a directory (picking the newest
+  `ebird_*.zip`, `MyEBirdData*.csv`, or subfolder `MyEBirdData.csv` by modification time) and read
+  `.zip` archives in memory without writing extracted CSV files to disk.
 
 - `Record` mirrors a row of `MyEBirdData.csv`. Fields are read by *header name*, not position,
   and the CSV reader is set to `FieldsPerRecord = -1`, because eBird's export has a variable
@@ -208,7 +216,7 @@ which is the trade this repository prefers wherever it is available.
 | `birdsync_test.go` | The sync loop and `stats.summary()`, via `mockEBirdClient` and `mockINatClient` |
 | `guard_test.go` | Static analysis over the repository itself: no live hostnames in tests, no writes under `tools/`, no `log.Fatal` in library packages |
 | `media_test.go` | `mediaChange`; the `mlAssetSet` helpers only indirectly |
-| `ebird/ebird_test.go` | CSV parsing (temp file), `Record.Observed` date formats, `ObservationID.Valid`, and `downloadMLAsset` against an `httptest` server |
+| `ebird/ebird_test.go` | CSV/zip/directory resolution and parsing, `Record.Observed` date formats, `ObservationID.Valid`, and `downloadMLAsset` against an `httptest` server |
 | `inat/inat_test.go` | `DownloadObservations`: pagination, query parameters, and the error path |
 | `inat/client_test.go` | `CreateObservation`, `UpdateObservation` (including `ignore_photos`), `DeleteObservation` |
 | `inat/vars_test.go` | Token framing (env and prompt), JWT `user_id` and `exp` extraction, EOF handling, and credential non-leakage |

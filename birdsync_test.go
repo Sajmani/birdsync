@@ -33,9 +33,11 @@ type mockEBirdClient struct {
 	downloaded    []string
 	downloadCalls []string
 	failDownloads map[string]error
+	recordsPaths  []string
 }
 
 func (m *mockEBirdClient) Records(path string) (iter.Seq[ebird.Record], error) {
+	m.recordsPaths = append(m.recordsPaths, path)
 	return func(yield func(ebird.Record) bool) {
 		for _, r := range m.records {
 			if !yield(r) {
@@ -2168,5 +2170,105 @@ func TestCLILoginLogoutFlagsAndSyncAuth(t *testing.T) {
 	if browserOpens != 2 || oauthTokenHits != 2 || apiTokenHits != 2 {
 		t.Errorf("auto-login sync should have triggered second PKCE flow (browser=%d token=%d apiToken=%d)",
 			browserOpens, oauthTokenHits, apiTokenHits)
+	}
+}
+
+func TestCLIDirectorySelectsLatestDownloadBeforeAuth(t *testing.T) {
+	resetFlags()
+	defer resetFlags()
+
+	origOut := log.Writer()
+	var logBuf bytes.Buffer
+	log.SetOutput(&logBuf)
+	defer log.SetOutput(origOut)
+
+	t.Setenv("INAT_API_TOKEN", "")
+	t.Setenv("INAT_USER_ID", "")
+
+	var authHits int
+	authServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authHits++
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer authServer.Close()
+
+	var obsHits int
+	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		obsHits++
+		json.NewEncoder(w).Encode(inat.Observations{})
+	}))
+	defer apiServer.Close()
+
+	tmpDir := t.TempDir()
+	emptyDownloads := filepath.Join(tmpDir, "empty-downloads")
+	if err := os.MkdirAll(emptyDownloads, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	downloads := filepath.Join(tmpDir, "Downloads")
+	if err := os.MkdirAll(downloads, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldCSV := filepath.Join(downloads, "MyEBirdData 5.csv")
+	newZip := filepath.Join(downloads, "ebird_999.zip")
+	if err := os.WriteFile(oldCSV, []byte("Submission ID\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(newZip, []byte("PK\x03\x04"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(oldCSV, t0, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(newZip, t0.Add(time.Minute), t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	credsPath := filepath.Join(tmpDir, "credentials.json")
+	mintedJWT := makeCLITestJWT(t, 5555, time.Now().Add(24*time.Hour))
+	if err := inat.SaveCredentials(credsPath, &inat.Credentials{
+		OAuthAccessToken:  "oauth-ok",
+		APIToken:          mintedJWT,
+		APITokenExpiresAt: time.Now().Add(24 * time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var browserOpens int
+	oauthCfg := inat.OAuthConfig{
+		SiteURL:         authServer.URL,
+		RedirectURI:     "http://127.0.0.1:0/callback",
+		CredentialsPath: filepath.Join(tmpDir, "missing-creds.json"),
+		CallbackTimeout: 2 * time.Second,
+		In:              strings.NewReader(""),
+		OpenBrowser: func(string) error {
+			browserOpens++
+			return errors.New("should not launch browser")
+		},
+	}
+
+	ebClient := &mockEBirdClient{}
+
+	// 1. Directory with no eBird export exits early before contacting auth or iNaturalist.
+	resetFlags()
+	if err := runCLI([]string{emptyDownloads}, ebClient, oauthCfg, apiServer.URL); err == nil {
+		t.Fatal("runCLI(emptyDownloads) succeeded, want error")
+	}
+	if browserOpens != 0 || authHits != 0 || obsHits != 0 {
+		t.Errorf("empty directory contacted auth/API early (browser=%d auth=%d obs=%d)",
+			browserOpens, authHits, obsHits)
+	}
+
+	// 2. Directory with exports picks the newest eBird export and passes it to birdsync().
+	resetFlags()
+	oauthCfg.CredentialsPath = credsPath
+	if err := runCLI([]string{"--state", "", downloads}, ebClient, oauthCfg, apiServer.URL); err != nil {
+		t.Fatalf("runCLI(downloads) error = %v", err)
+	}
+	if len(ebClient.recordsPaths) != 1 || ebClient.recordsPaths[0] != newZip {
+		t.Errorf("Records paths = %v, want [%s]", ebClient.recordsPaths, newZip)
+	}
+	if !strings.Contains(logBuf.String(), newZip) {
+		t.Errorf("logs did not announce selected export %s", newZip)
 	}
 }

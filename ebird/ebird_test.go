@@ -405,6 +405,168 @@ S123,American Robin,Turdus migratorius,1,1,CA,Santa Clara,L123,Some Park,37.123,
 	})
 }
 
+func TestRecordsFromDirectory(t *testing.T) {
+	csvFor := func(subID, sciName string) string {
+		return "Submission ID,Common Name,Scientific Name,Date,Time,Latitude,Longitude,ML Catalog Numbers\n" +
+			subID + ",American Robin," + sciName + ",2025-05-01,08:00 AM,40.7,-73.9,123\n"
+	}
+	setModTime := func(path string, tm time.Time) {
+		t.Helper()
+		if err := os.Chtimes(path, tm, tm); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	baseTime := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+
+	t.Run("picks newest eBird export across zip, named csv, and subfolder while ignoring unrelated files", func(t *testing.T) {
+		dir := t.TempDir()
+
+		oldCSV := filepath.Join(dir, "MyEBirdData.csv")
+		if err := os.WriteFile(oldCSV, []byte(csvFor("S_OLD_CSV", "Turdus migratorius")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		setModTime(oldCSV, baseTime.Add(1*time.Minute))
+
+		subDir := filepath.Join(dir, "ebird_extracted")
+		if err := os.MkdirAll(subDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		subCSV := filepath.Join(subDir, "MyEBirdData.csv")
+		if err := os.WriteFile(subCSV, []byte(csvFor("S_SUBDIR", "Turdus migratorius")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		setModTime(subCSV, baseTime.Add(2*time.Minute))
+
+		numberedCSV := filepath.Join(dir, "MyEBirdData 6.csv")
+		if err := os.WriteFile(numberedCSV, []byte(csvFor("S_NUM_CSV", "Turdus migratorius")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		setModTime(numberedCSV, baseTime.Add(3*time.Minute))
+
+		latestZip := filepath.Join(dir, "ebird_1766367600.zip")
+		writeTestZip(t, latestZip, map[string]string{
+			"MyEBirdData.csv": csvFor("S_LATEST_ZIP", "Turdus migratorius"),
+		})
+		setModTime(latestZip, baseTime.Add(4*time.Minute))
+
+		// Even newer unrelated or partial/AppleDouble files must be ignored.
+		for _, name := range []string{"other.zip", "notes.csv", "ebird_999.zip.download", "._MyEBirdData.csv", "._ebird_999.zip"} {
+			p := filepath.Join(dir, name)
+			if err := os.WriteFile(p, []byte("ignore me"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			setModTime(p, baseTime.Add(10*time.Minute))
+		}
+
+		records, err := Records(dir)
+		if err != nil {
+			t.Fatalf("Records(%s) error = %v", dir, err)
+		}
+		var recs []Record
+		for rec := range records {
+			recs = append(recs, rec)
+		}
+		if len(recs) != 1 || recs[0].SubmissionID != "S_LATEST_ZIP" {
+			t.Fatalf("got %+v, want single record S_LATEST_ZIP", recs)
+		}
+
+		// Zip reading must stay in memory and not extract a new CSV onto disk.
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if e.Name() == "MyEBirdData.csv" {
+				b, _ := os.ReadFile(oldCSV)
+				if !strings.Contains(string(b), "S_OLD_CSV") {
+					t.Errorf("reading zip modified existing MyEBirdData.csv on disk")
+				}
+			}
+		}
+	})
+
+	t.Run("prefers MyEBirdData 6.csv when newer than ebird zip", func(t *testing.T) {
+		dir := t.TempDir()
+		oldZip := filepath.Join(dir, "ebird_100.zip")
+		writeTestZip(t, oldZip, map[string]string{
+			"MyEBirdData.csv": csvFor("S_OLD_ZIP", "Corvus brachyrhynchos"),
+		})
+		setModTime(oldZip, baseTime.Add(1*time.Minute))
+
+		newerCSV := filepath.Join(dir, "MyEBirdData 6.csv")
+		if err := os.WriteFile(newerCSV, []byte(csvFor("S_NEW_CSV", "Corvus brachyrhynchos")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		setModTime(newerCSV, baseTime.Add(2*time.Minute))
+
+		records, err := Records(dir)
+		if err != nil {
+			t.Fatalf("Records(%s) error = %v", dir, err)
+		}
+		var recs []Record
+		for rec := range records {
+			recs = append(recs, rec)
+		}
+		if len(recs) != 1 || recs[0].SubmissionID != "S_NEW_CSV" {
+			t.Fatalf("got %+v, want S_NEW_CSV", recs)
+		}
+	})
+
+	t.Run("accepts extracted export subfolder directly", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "ebird_extracted")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "MyEBirdData.csv"), []byte(csvFor("S_DIRECT_DIR", "Poecile atricapillus")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		records, err := Records(dir)
+		if err != nil {
+			t.Fatalf("Records(%s) error = %v", dir, err)
+		}
+		var recs []Record
+		for rec := range records {
+			recs = append(recs, rec)
+		}
+		if len(recs) != 1 || recs[0].SubmissionID != "S_DIRECT_DIR" {
+			t.Fatalf("got %+v, want S_DIRECT_DIR", recs)
+		}
+	})
+
+	t.Run("prefers subfolder CSV when its modification time is newest", func(t *testing.T) {
+		dir := t.TempDir()
+		oldZip := filepath.Join(dir, "ebird_100.zip")
+		writeTestZip(t, oldZip, map[string]string{
+			"MyEBirdData.csv": csvFor("S_OLD_ZIP", "Sitta carolinensis"),
+		})
+		setModTime(oldZip, baseTime.Add(1*time.Minute))
+
+		subDir := filepath.Join(dir, "ebird_200")
+		if err := os.MkdirAll(subDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		subCSV := filepath.Join(subDir, "MyEBirdData.csv")
+		if err := os.WriteFile(subCSV, []byte(csvFor("S_SUB_NEWEST", "Sitta carolinensis")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		setModTime(subCSV, baseTime.Add(5*time.Minute))
+
+		records, err := Records(dir)
+		if err != nil {
+			t.Fatalf("Records(%s) error = %v", dir, err)
+		}
+		var recs []Record
+		for rec := range records {
+			recs = append(recs, rec)
+		}
+		if len(recs) != 1 || recs[0].SubmissionID != "S_SUB_NEWEST" {
+			t.Fatalf("got %+v, want S_SUB_NEWEST", recs)
+		}
+	})
+}
+
 // TestRecordsRejectsBadInput covers the ways the input path goes wrong,
 // each of which used to produce either an operating-system message that
 // explains nothing or, worse, no error at all.
@@ -414,6 +576,21 @@ S123,American Robin,Turdus migratorius,1,1,CA,Santa Clara,L123,Some Park,37.123,
 // directory, where Unix says "is a directory" (tech.platformIndependent).
 func TestRecordsRejectsBadInput(t *testing.T) {
 	dir := t.TempDir()
+
+	emptyDir := filepath.Join(dir, "empty")
+	if err := os.MkdirAll(emptyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	unrelatedDir := filepath.Join(dir, "unrelated")
+	if err := os.MkdirAll(unrelatedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(unrelatedDir, "notes.csv"), []byte("Name,Date\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(unrelatedDir, "backup.zip"), []byte("not ebird"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	corruptZip := filepath.Join(dir, "ebird_corrupt.zip")
 	if err := os.WriteFile(corruptZip, []byte("PK\x03\x04 not really a zip"), 0o600); err != nil {
@@ -441,7 +618,8 @@ func TestRecordsRejectsBadInput(t *testing.T) {
 		// "directory" alone passes on Unix, whose error says "is a directory",
 		// and fails on Windows, whose error says "Incorrect function." — which
 		// is the bug being fixed.
-		{"directory", dir, "MyEBirdData.csv"},
+		{"empty directory", emptyDir, "MyEBirdData.csv"},
+		{"directory without eBird export", unrelatedDir, "ebird_*.zip"},
 		{"corrupt zip archive", corruptZip, "opening zip archive"},
 		{"zip without MyEBirdData.csv", missingCSVZip, "does not contain MyEBirdData.csv"},
 		{"not an eBird export", foreign, "Submission ID"},

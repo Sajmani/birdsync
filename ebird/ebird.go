@@ -80,29 +80,118 @@ func (r Record) ObservationID() ObservationID {
 	return ObservationID{r.SubmissionID, r.ScientificName}
 }
 
-func Records(filename string) (iter.Seq[Record], error) {
-	// Check the path before opening it. eBird's download arrives as a zip that
-	// extracts to a folder, and users pass the folder by mistake (issue #1).
-	// Letting that reach the CSV reader produces the operating system's
-	// message — "is a directory" on Unix, "Incorrect function." on Windows —
-	// which tells nobody what to do.
+type exportCandidate struct {
+	path    string
+	modTime time.Time
+}
+
+func isEBirdExportFilename(name string) bool {
+	if strings.HasPrefix(name, ".") {
+		return false
+	}
+	lower := strings.ToLower(name)
+	return (strings.HasPrefix(lower, "ebird_") && strings.HasSuffix(lower, ".zip")) ||
+		(strings.HasPrefix(lower, "myebirddata") && strings.HasSuffix(lower, ".csv"))
+}
+
+func findSubdirExportCSV(dir string) (exportCandidate, bool) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return exportCandidate{}, false
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") || !strings.EqualFold(name, "MyEBirdData.csv") {
+			continue
+		}
+		full := filepath.Join(dir, name)
+		info, err := os.Stat(full)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		return exportCandidate{path: full, modTime: info.ModTime()}, true
+	}
+	return exportCandidate{}, false
+}
+
+// ResolveInput returns the eBird export file to read for filename. When
+// filename is a regular file, it verifies it can be opened and returns it
+// unchanged. When filename is a directory (such as ~/Downloads or an extracted
+// export folder), it picks the most recently modified ebird_*.zip,
+// MyEBirdData*.csv, or immediate subfolder containing MyEBirdData.csv.
+func ResolveInput(filename string) (string, error) {
 	info, err := os.Stat(filename)
 	if err != nil {
-		return nil, fmt.Errorf("Records(%s): %w", filename, err)
+		return "", err
 	}
-	if info.IsDir() {
-		return nil, fmt.Errorf("Records(%s): that is a folder, not a file; pass the MyEBirdData.csv inside it", filename)
-	}
-	if strings.EqualFold(filepath.Ext(filename), ".zip") {
-		return recordsFromZip(filename)
+	if !info.IsDir() {
+		f, err := os.Open(filename)
+		if err != nil {
+			return "", err
+		}
+		f.Close()
+		return filename, nil
 	}
 
-	f, err := os.Open(filename)
+	entries, err := os.ReadDir(filename)
+	if err != nil {
+		return "", err
+	}
+	var best exportCandidate
+	var found bool
+	consider := func(c exportCandidate) {
+		if !found || c.modTime.After(best.modTime) || (c.modTime.Equal(best.modTime) && c.path > best.path) {
+			best = c
+			found = true
+		}
+	}
+
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") || name == "__MACOSX" {
+			continue
+		}
+		full := filepath.Join(filename, name)
+		entryInfo, err := os.Stat(full)
+		if err != nil {
+			continue
+		}
+		if !entryInfo.IsDir() {
+			if isEBirdExportFilename(name) {
+				consider(exportCandidate{path: full, modTime: entryInfo.ModTime()})
+			}
+			continue
+		}
+		if c, ok := findSubdirExportCSV(full); ok {
+			consider(c)
+		}
+	}
+	if !found {
+		return "", fmt.Errorf("no eBird export found in folder %s (expected ebird_*.zip, MyEBirdData*.csv, or a subfolder containing MyEBirdData.csv)", filename)
+	}
+	f, err := os.Open(best.path)
+	if err != nil {
+		return "", err
+	}
+	f.Close()
+	return best.path, nil
+}
+
+func Records(filename string) (iter.Seq[Record], error) {
+	resolved, err := ResolveInput(filename)
 	if err != nil {
 		return nil, fmt.Errorf("Records(%s): %w", filename, err)
 	}
+	if strings.EqualFold(filepath.Ext(resolved), ".zip") {
+		return recordsFromZip(resolved)
+	}
+
+	f, err := os.Open(resolved)
+	if err != nil {
+		return nil, fmt.Errorf("Records(%s): %w", resolved, err)
+	}
 	defer f.Close()
-	return readRecords(filename, f)
+	return readRecords(resolved, f)
 }
 
 // recordsFromZip reads MyEBirdData.csv directly from an eBird .zip export.

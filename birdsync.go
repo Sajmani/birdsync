@@ -150,17 +150,22 @@ func runMain(args []string, usageFn func(), ebClient ebirdClient, oauthCfg inat.
 		return errors.New("expected one eBird export path")
 	}
 
+	var exportPath string
 	if len(args) == 1 {
 		if !after.Time().IsZero() && !before.Time().IsZero() && after.Time().After(before.Time()) {
 			return fmt.Errorf("--after (%s) is after --before (%s), won't match any records",
 				after.Time(), before.Time())
 		}
-		// Validate the export file before contacting iNaturalist or prompting
-		// for credentials (product.unopenableCsvExitsEarly).
-		if f, err := os.Open(args[0]); err != nil {
+		// Validate and resolve the export file (or latest export in a folder)
+		// before contacting iNaturalist or prompting for credentials
+		// (product.unopenableCsvExitsEarly).
+		var err error
+		exportPath, err = ebird.ResolveInput(args[0])
+		if err != nil {
 			return fmt.Errorf("can't open %s: %w", args[0], err)
-		} else {
-			f.Close()
+		}
+		if exportPath != args[0] {
+			log.Printf("Using latest eBird export %s", exportPath)
 		}
 	}
 
@@ -199,7 +204,7 @@ func runMain(args []string, usageFn func(), ebClient ebirdClient, oauthCfg inat.
 	inatAPIClient := inatClientImpl{
 		client: inat.NewClient(inatBaseURL, apiToken, UserAgent),
 	}
-	stats := birdsync(args[0], ebClient, userID, inatAPIClient)
+	stats := birdsync(exportPath, ebClient, userID, inatAPIClient)
 	for _, line := range stats.summary() {
 		log.Print(line)
 	}
