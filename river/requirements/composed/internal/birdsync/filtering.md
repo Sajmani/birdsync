@@ -108,6 +108,18 @@ Covers: [product.csvExportInput](../../../local/product/scope.md#csvexportinput)
 archive root or inside a subdirectory, ignoring macOS `__MACOSX` metadata entries — and
 returns the same records as reading the extracted CSV.
 
+## directoryLatestExport
+
+**Passing a directory selects its newest eBird export before authentication**
+
+Covers: [product.csvExportInput](../../../local/product/scope.md#csvexportinput), [product.unopenableCsvExitsEarly](../../../local/product/cli.md#unopenablecsvexitsearly), [product.unusableInputExplained](../../../local/product/failures.md#unusableinputexplained)
+
+Given a directory (such as `~/Downloads` or an unzipped export subfolder), `ebird.ResolveInput`
+and `ebird.Records` pick the newest `ebird_*.zip`, `MyEBirdData*.csv`, or subfolder containing
+`MyEBirdData.csv` by modification time (reading `.zip` files in memory without extracting to
+disk), ignoring unrelated or `._*` metadata files; CLI invocation resolves directories before
+contacting iNaturalist or starting OAuth login and exits early when no matching export exists.
+
 ## syncKeyValidity
 
 **The sync key is valid only when complete**

@@ -42,17 +42,21 @@ The sync is one-way: eBird → iNaturalist.
 
 ## csvExportInput
 
-**The input is the user's eBird export (CSV or .zip archive)**
+**The input is the user's eBird export (CSV, .zip archive, or folder containing one)**
 
 Formerly: P-003
 
 Goals: [goals.birdersKeepOneRecord](../../../goals/goals.md#birderskeeponerecord)
 
-The input is the user's eBird data export — either `MyEBirdData.csv` directly or the
-downloaded `.zip` archive containing `MyEBirdData.csv` — not a live eBird API.
+The input is the user's eBird data export — `MyEBirdData.csv`, a downloaded `.zip` archive
+containing `MyEBirdData.csv` (read in memory without extracting to disk), or a folder (such as
+`~/Downloads` or an unzipped export directory) from which birdsync picks the most recently
+modified `ebird_*.zip`, `MyEBirdData*.csv`, or subfolder containing `MyEBirdData.csv` — not a
+live eBird API
+([decisions.directorySelectsLatestExport](../../decisions/decisions.md#directoryselectslatestexport)).
 
-*Rationale: the eBird API does not expose personal checklists, and eBird delivers the
-personal export as a `.zip` archive containing `MyEBirdData.csv`.*
+*Rationale: the eBird API does not expose personal checklists, and eBird delivers personal exports
+into download folders as timestamped `.zip` archives or extracted CSV files.*
 
 ## noReverseSync
 

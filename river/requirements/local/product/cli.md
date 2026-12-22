@@ -15,10 +15,11 @@ Formerly: P-008
 
 Goals: [goals.birdersKeepOneRecord](../../../goals/goals.md#birderskeeponerecord)
 
-birdsync takes one positional argument — the path to the eBird export (`MyEBirdData.csv` or the
-downloaded `.zip` archive) — unless `--logout` (zero positional arguments) or `--login` (zero
-positional arguments to authenticate and exit, or one export path to re-authenticate before
-syncing) is specified. Any other number of arguments prints usage and exits non-zero.
+birdsync takes one positional argument — the path to an eBird CSV file, `.zip` export archive, or
+folder containing eBird downloads (such as `~/Downloads`) — unless `--logout` (zero positional
+arguments) or `--login` (zero positional arguments to authenticate and exit, or one export path to
+re-authenticate before syncing) is specified. Any other number of arguments prints usage and
+exits non-zero.
 
 ## flagsBeforeArgument
 
@@ -47,14 +48,15 @@ error.
 
 ## unopenableCsvExitsEarly
 
-**An unopenable CSV exits before contacting iNaturalist**
+**An unopenable or empty export input exits before contacting iNaturalist**
 
 Formerly: P-011
 
 Goals: [goals.birdersKeepOneRecord](../../../goals/goals.md#birderskeeponerecord)
 
-If the CSV file cannot be opened, birdsync exits with an error before
-contacting iNaturalist or prompting for credentials.
+If the export path cannot be opened, or is a directory containing no recognizable eBird export
+(`ebird_*.zip`, `MyEBirdData*.csv`, or a subfolder containing `MyEBirdData.csv`), birdsync exits
+with an error before contacting iNaturalist or starting interactive authentication.
 
 ## afterLaterThanBeforeExits
 

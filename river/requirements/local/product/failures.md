@@ -55,9 +55,11 @@ Formerly: P-066
 Goals: [goals.birdersKeepOneRecord](../../../goals/goals.md#birderskeeponerecord)
 
 Before parsing, birdsync checks the input and names what is wrong, distinguishing
-four cases: the path is a directory, the path is an invalid `.zip` archive or one that does
-not contain `MyEBirdData.csv`, the file is empty, and the file has no `Submission ID` column
-and so is not an eBird export.
+four cases: the path is a directory containing no recognizable eBird export (`ebird_*.zip`,
+`MyEBirdData*.csv`, or a subfolder containing `MyEBirdData.csv`), the path is an invalid `.zip`
+archive or one that does not contain `MyEBirdData.csv`, the file is empty, and the file has no
+`Submission ID` column and so is not an eBird export
+([decisions.directorySelectsLatestExport](../../decisions/decisions.md#directoryselectslatestexport)).
 
 *Rationale: [issue #1](https://github.com/Sajmani/birdsync/issues/1), where a user passed the
 extracted download folder and got `Error reading CSV records from ...: Incorrect function.` —

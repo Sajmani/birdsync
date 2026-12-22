@@ -630,3 +630,27 @@ Affects: [inatapi.noGroupAccounts](../imported/inaturalist.org/inatapi/inatapi.m
 ### Why
 
 Manual 24-hour JWT copy-pasting from `https://www.inaturalist.org/users/api_token` was the highest-friction step for users while stopping short of an explicit OAuth flow (`inatapi.noGroupAccounts`). Registering an approved non-confidential iNaturalist application lets `birdsync` obtain long-lived OAuth sessions via PKCE without embedding secrets, storing them separately from `state.json` with strict `0600` permissions while keeping the single-external-dependency Go build intact.
+
+---
+
+## directorySelectsLatestExport
+
+**Passing a directory selects the newest eBird export inside it by modification time and reads .zip archives in memory**
+
+Date: 2026-12-21
+
+Decided by: Sajmani
+
+Status: accepted
+
+Affects: [product.csvExportInput](../local/product/scope.md#csvexportinput), [product.onePositionalArgument](../local/product/cli.md#onepositionalargument), [product.unopenableCsvExitsEarly](../local/product/cli.md#unopenablecsvexitsearly), [product.unusableInputExplained](../local/product/failures.md#unusableinputexplained)
+
+### Decided
+
+- **Explicit path stays required:** birdsync still requires the eBird export path argument (no zero-argument default to `~/Downloads`).
+- **Folder auto-selection:** When given a directory (such as `~/Downloads` or an extracted eBird export folder), `ebird.ResolveInput` scans top-level entries for `ebird_*.zip`, `MyEBirdData*.csv` (handling browser duplicate names such as `MyEBirdData 6.csv`), and immediate subdirectories containing `MyEBirdData.csv`, picking the most recently modified candidate (breaking equal-timestamp ties deterministically by path), logging which export was chosen, and reading `.zip` files in memory without extracting to disk.
+- **Fail before auth if empty:** If the folder contains no matching export, birdsync fails before contacting iNaturalist or starting OAuth login, naming the folder and listing the expected file patterns.
+
+### Why
+
+Users commonly pass `~/Downloads` directly instead of hunting for the latest timestamped `ebird_*.zip` or numbered `MyEBirdData *.csv`. Checking and resolving directories before authentication prevents wasting API requests or triggering browser login before rejecting an unusable folder.

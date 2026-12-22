@@ -294,6 +294,16 @@ Gates: yes, in CI
 
 Watched failing: 2026-11-21, run before implementing `recordsFromZip`; all four subtests of `TestRecordsFromZip` failed
 
+## directoryLatestExport
+
+Criterion: [birdsync.directoryLatestExport](../requirements/composed/internal/birdsync/filtering.md#directorylatestexport)
+
+Guardrails: `TestRecordsFromDirectory` (`ebird/ebird_test.go`), `TestCLIDirectorySelectsLatestDownloadBeforeAuth` (`birdsync_test.go`)
+
+Gates: yes, in CI
+
+Watched failing: 2026-12-21, by changing `ebird.ResolveInput` to prefer older timestamps and checking `os.Open` instead of `ResolveInput` in `runMain`; `TestRecordsFromDirectory` failed on 3 subtests and `TestCLIDirectorySelectsLatestDownloadBeforeAuth` failed on contacting auth for an empty folder and passing the directory instead of the resolved `.zip`
+
 ## syncKeyValidity
 
 Criterion: [birdsync.syncKeyValidity](../requirements/composed/internal/birdsync/filtering.md#synckeyvalidity)

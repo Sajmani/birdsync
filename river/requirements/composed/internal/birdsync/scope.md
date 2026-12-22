@@ -10,7 +10,7 @@ Purpose, non-goals, command-line invocation, and `tools/` boundaries for [`birds
 
 - [product.copiesObservations](../../../local/product/scope.md#copiesobservations) — Copies eBird observations, with their media, into iNaturalist
 - [product.oneWaySync](../../../local/product/scope.md#onewaysync) — The sync is one-way, eBird to iNaturalist
-- [product.csvExportInput](../../../local/product/scope.md#csvexportinput) — The input is the user's eBird export (CSV or .zip archive)
+- [product.csvExportInput](../../../local/product/scope.md#csvexportinput) — The input is the user's eBird export (CSV, .zip archive, or folder containing one)
 - [product.noReverseSync](../../../local/product/scope.md#noreversesync) — No sync from iNaturalist back to eBird
 - [product.neverModifyOthersObservations](../../../local/product/scope.md#nevermodifyothersobservations) — Never modifies an observation birdsync did not create
 - [product.noTaxonomyReconciliation](../../../local/product/scope.md#notaxonomyreconciliation) — No taxonomy reconciliation between the services
@@ -23,7 +23,7 @@ Purpose, non-goals, command-line invocation, and `tools/` boundaries for [`birds
 - [product.onePositionalArgument](../../../local/product/cli.md#onepositionalargument) — One eBird export argument unless --login or --logout
 - [product.flagsBeforeArgument](../../../local/product/cli.md#flagsbeforeargument) — Flags precede the positional argument
 - [product.boolFlagEqualsForm](../../../local/product/cli.md#boolflagequalsform) — Boolean flags are disabled with --flag=false
-- [product.unopenableCsvExitsEarly](../../../local/product/cli.md#unopenablecsvexitsearly) — An unopenable CSV exits before contacting iNaturalist
+- [product.unopenableCsvExitsEarly](../../../local/product/cli.md#unopenablecsvexitsearly) — An unopenable or empty export input exits before contacting iNaturalist
 - [product.afterLaterThanBeforeExits](../../../local/product/cli.md#afterlaterthanbeforeexits) — --after later than --before is an error
 - [product.debugExplainsSkips](../../../local/product/cli.md#debugexplainsskips) — --debug logs why each record was skipped
 
